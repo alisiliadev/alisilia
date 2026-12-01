@@ -501,6 +501,19 @@
       font-size:11px;
     }
   }
+
+  /* ---------- YC + SHORTS ---------- */
+  .tools{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:24px; }
+  .tools[hidden]{ display:none; }
+  .tools input{ flex:1; min-width:220px; max-width:420px; font:inherit; font-size:14px; padding:9px 14px; border:1px solid var(--line); border-radius:999px; background:var(--paper); color:var(--ink); }
+  .chip{ display:inline-flex; align-items:center; gap:6px; font-size:12.5px; padding:6px 10px; border:1px solid var(--line); border-radius:999px; }
+  .chip button{ border:0; background:none; cursor:pointer; color:var(--mid); font-size:15px; line-height:1; }
+  .grid.shorts{ grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); }
+  .grid.shorts .vthumb-wrap{ aspect-ratio:9/16; }
+  .player{ position:fixed; inset:0; background:rgba(0,0,0,.82); display:none; align-items:center; justify-content:center; z-index:100; }
+  .player.show{ display:flex; }
+  .player iframe{ border:0; width:min(92vw, 960px); aspect-ratio:16/9; border-radius:12px; background:#000; }
+  .player.vertical iframe{ height:min(88vh, 760px); width:auto; aspect-ratio:9/16; }
 </style>
 <link rel="stylesheet" href="search-bar.css">
 </head>
@@ -597,6 +610,8 @@
     <h2>Your Content.</h2>
     <span class="feed-status"><span class="dot"></span>Scouring the Waves...</span>
   </div>
+
+  <div class="tools" id="tools" hidden></div>
 
   <div class="grid" id="grid"></div>
 </section>
@@ -828,8 +843,9 @@
 
   function renderSubnav(categories){
     subnav.innerHTML = categories.map(function(c, i){
-      return '<a href="#" class="' + (i === 0 ? 'active' : '') + '" data-category="' +
+      var tab = '<a href="#" class="' + (i === 0 ? 'active' : '') + '" data-category="' +
         escapeHtml(c.key) + '">' + escapeHtml(c.label) + '</a>';
+      return i === 0 ? tab + '<a href="#" data-view="yc">YC</a><a href="#" data-view="shorts">Shorts</a>' : tab;
     }).join('');
   }
 
@@ -857,6 +873,159 @@
   }
 
   loadCategories();
+</script>
+
+<script>
+  // ---------- YC + Shorts: public, no login needed ----------
+  var MEDIA_API = 'https://evrulqmiiswsidgsysiq.supabase.co/functions/v1/public-yc-shorts';
+  var CH_KEY = 'alisilia.shorts.channels';
+  var MAX_CHANNELS = 10;
+  var activeView = null;
+  var tools = document.getElementById('tools');
+
+  function mediaApi(body){
+    return fetch(MEDIA_API, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) })
+      .then(function(r){
+        return r.json().then(function(d){
+          if (!r.ok) throw new Error(d.error || 'Request failed');
+          return d;
+        });
+      });
+  }
+  function getChannels(){ try { return JSON.parse(localStorage.getItem(CH_KEY) || '[]'); } catch(e){ return []; } }
+  function setChannels(list){ try { localStorage.setItem(CH_KEY, JSON.stringify(list)); } catch(e){} }
+
+  // Click-to-play overlay using YouTube's embed player
+  var player = document.createElement('div');
+  player.className = 'player';
+  document.body.appendChild(player);
+  function closePlayer(){ player.className = 'player'; player.innerHTML = ''; }
+  player.addEventListener('click', closePlayer);
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closePlayer(); });
+  grid.addEventListener('click', function(e){
+    var a = e.target.closest('a[data-play]');
+    if (!a) return;
+    e.preventDefault();
+    player.className = 'player show' + (a.getAttribute('data-vertical') ? ' vertical' : '');
+    player.innerHTML = '<iframe src="https://www.youtube-nocookie.com/embed/' + encodeURIComponent(a.getAttribute('data-play')) +
+      '?autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>';
+  });
+
+  function mediaCard(v, vertical, sub){
+    var id = encodeURIComponent(v.video_id);
+    return '<a class="vcard" href="https://youtu.be/' + id + '" data-play="' + escapeHtml(v.video_id) + '"' + (vertical ? ' data-vertical="1"' : '') + '>' +
+      '<div class="vthumb-wrap"><img src="https://i.ytimg.com/vi/' + id + '/hqdefault.jpg" alt="" loading="lazy"></div>' +
+      '<div class="vmeta"><div class="vtitle">' + escapeHtml(v.title || 'Untitled') + '</div>' +
+      (sub ? '<div class="vchannel">' + escapeHtml(sub) + '</div>' : '') + '</div></a>';
+  }
+
+  function loading(){
+    renderSkeletons();
+    feedStatus.innerHTML = '<span class="dot"></span>Scouring the Waves...';
+  }
+  function failed(view, msg, err){
+    if (activeView !== view) return;
+    grid.innerHTML = '<div class="feed-error">' + msg + '</div>';
+    feedStatus.textContent = 'Failed to load';
+    window.toast(err && err.message ? err.message : msg, 'Feed error');
+  }
+
+  function loadYc(){
+    loading();
+    mediaApi({ action:'yc' }).then(function(d){
+      if (activeView !== 'yc') return;
+      var vids = d.videos || [];
+      grid.innerHTML = vids.length
+        ? vids.map(function(v){ return mediaCard(v, false, 'Y Combinator'); }).join('')
+        : '<div class="feed-empty">YC videos are still loading -- try again in a minute.</div>';
+      feedStatus.textContent = vids.length + (vids.length === 1 ? ' video' : ' videos');
+    }).catch(function(err){ failed('yc', 'Could not load YC videos right now.', err); });
+  }
+
+  function loadShorts(){
+    var list = getChannels();
+    if (!list.length) {
+      grid.innerHTML = '<div class="feed-empty">Add a channel above to see its Shorts.</div>';
+      feedStatus.textContent = '0 shorts';
+      return;
+    }
+    loading();
+    mediaApi({ action:'shorts', channels:list.map(function(c){ return c.id; }) }).then(function(d){
+      if (activeView !== 'shorts') return;
+      var vids = d.videos || [];
+      grid.innerHTML = vids.length
+        ? vids.map(function(v){ return mediaCard(v, true, v.channel_title); }).join('')
+        : '<div class="feed-empty">No recent Shorts from these channels.</div>';
+      feedStatus.textContent = vids.length + (vids.length === 1 ? ' short' : ' shorts');
+    }).catch(function(err){ failed('shorts', 'Could not load Shorts right now.', err); });
+  }
+
+  function renderTools(){
+    tools.innerHTML =
+      '<input id="chInput" type="text" placeholder="@handle, channel link, or youtu.be link" autocomplete="off">' +
+      '<button class="btn btn-solid" id="chAdd" type="button">Add channel</button>' +
+      getChannels().map(function(c){
+        return '<span class="chip">' + escapeHtml(c.title || c.id) +
+          '<button type="button" data-rm="' + escapeHtml(c.id) + '" aria-label="Remove channel">&times;</button></span>';
+      }).join('');
+  }
+
+  function addChannel(){
+    var input = document.getElementById('chInput');
+    var raw = input.value.trim();
+    if (!raw) return;
+    var list = getChannels();
+    if (list.length >= MAX_CHANNELS) { window.toast('You can follow up to ' + MAX_CHANNELS + ' channels.', 'Limit reached'); return; }
+    var btn = document.getElementById('chAdd');
+    btn.disabled = true;
+    mediaApi({ action:'resolve', input:raw }).then(function(d){
+      var cur = getChannels();
+      if (!cur.some(function(c){ return c.id === d.channel_id; })) cur.push({ id:d.channel_id, title:d.title });
+      setChannels(cur);
+      renderTools();
+      loadShorts();
+    }).catch(function(err){
+      btn.disabled = false;
+      window.toast(err.message, 'Could not add channel');
+    });
+  }
+
+  tools.addEventListener('click', function(e){
+    var rm = e.target.closest('[data-rm]');
+    if (rm) {
+      var id = rm.getAttribute('data-rm');
+      setChannels(getChannels().filter(function(c){ return c.id !== id; }));
+      renderTools();
+      loadShorts();
+    } else if (e.target.id === 'chAdd') {
+      addChannel();
+    }
+  });
+  tools.addEventListener('keydown', function(e){ if (e.key === 'Enter' && e.target.id === 'chInput') addChannel(); });
+
+  function setView(v){
+    activeView = v;
+    requestToken++; // cancel any category load still in flight
+    grid.classList.toggle('shorts', v === 'shorts');
+    tools.hidden = v !== 'shorts';
+    if (v === 'yc') loadYc();
+    else { renderTools(); loadShorts(); }
+  }
+
+  subnav.addEventListener('click', function(e){
+    var tab = e.target.closest('a[data-view]');
+    if (tab) {
+      e.preventDefault();
+      if (tab.classList.contains('active')) return;
+      subnav.querySelectorAll('a').forEach(function(a){ a.classList.remove('active'); });
+      tab.classList.add('active');
+      setView(tab.getAttribute('data-view'));
+    } else if (activeView && e.target.closest('a[data-category]')) {
+      activeView = null;
+      grid.classList.remove('shorts');
+      tools.hidden = true;
+    }
+  });
 </script>
 
 <script>
