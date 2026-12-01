@@ -589,7 +589,8 @@
 </script>
 
 <nav class="subnav" id="subnav">
-  <!-- Populated at runtime from the list-categories edge function -->
+  <a href="#" class="active" data-view="yc">YC</a>
+  <a href="#" data-view="shorts">Shorts</a>
 </nav>
 
 <section class="hero">
@@ -730,9 +731,9 @@
     var resultsHtml = results.slice(0, 8).map(function(v) {
       var thumb = v.thumbnail_url || ('https://i.ytimg.com/vi/' + encodeURIComponent(v.video_id) + '/hqdefault.jpg');
       var watchHref = '/watch/' + encodeURIComponent(v.video_id);
-      var category = CATEGORY_LABELS[v.category] || v.category || 'uncategorized';
+      var category = 'Y Combinator';
       return (
-        '<a href="' + watchHref + '" class="search-result-item">' +
+        '<a href="https://youtu.be/' + encodeURIComponent(v.video_id) + '" data-play="' + escapeHtml(v.video_id) + '" class="search-result-item">' +
           '<img src="' + thumb + '" alt="" class="search-result-thumb" loading="lazy">' +
           '<div class="search-result-meta">' +
             '<div class="search-result-title">' + escapeHtml(v.title || 'Untitled') + '</div>' +
@@ -797,82 +798,6 @@
     }
   });
 
-  // ---------- Feed loading ----------
-  let currentCategory = 'all';
-  let requestToken = 0;
-
-  function loadFeed(category){
-    currentCategory = category;
-    var myToken = ++requestToken;
-
-    renderSkeletons();
-    feedStatus.innerHTML = '<span class="dot"></span>Scouring the Waves...';
-
-    AlisiliaAuth.getPublicFeed(category, 60)
-      .then(function(data){
-        if (myToken !== requestToken) return;
-        var videos = (data && data.videos) || [];
-        
-        // Store for search
-        ALL_VIDEOS = videos;
-
-        if (videos.length === 0) {
-          grid.innerHTML = '<div class="feed-empty">No videos here yet -- check back soon.</div>';
-        } else {
-          grid.innerHTML = videos.map(renderVideoCard).join('');
-        }
-        feedStatus.textContent = videos.length + (videos.length === 1 ? ' video' : ' videos');
-      })
-      .catch(function(err){
-        if (myToken !== requestToken) return;
-        grid.innerHTML = '<div class="feed-error">Could not load the feed right now.</div>';
-        feedStatus.textContent = 'Failed to load';
-        window.toast(err && err.message ? err.message : 'Could not load the feed.', 'Feed error');
-      });
-  }
-
-  subnav.addEventListener('click', function(e){
-    var link = e.target.closest('a[data-category]');
-    if (!link) return;
-    e.preventDefault();
-    if (link.classList.contains('active')) return;
-    subnav.querySelectorAll('a').forEach(function(a){ a.classList.remove('active'); });
-    link.classList.add('active');
-    loadFeed(link.getAttribute('data-category'));
-  });
-
-  function renderSubnav(categories){
-    subnav.innerHTML = categories.map(function(c, i){
-      var tab = '<a href="#" class="' + (i === 0 ? 'active' : '') + '" data-category="' +
-        escapeHtml(c.key) + '">' + escapeHtml(c.label) + '</a>';
-      return i === 0 ? tab + '<a href="#" data-view="yc">YC</a><a href="#" data-view="shorts">Shorts</a>' : tab;
-    }).join('');
-  }
-
-  function loadCategories(){
-    feedStatus.innerHTML = '<span class="dot"></span>Scouring the Waves...';
-    renderSkeletons();
-
-    AlisiliaAuth.getCategories()
-      .then(function(data){
-        var categories = (data && data.categories) || [];
-        if (categories.length === 0) throw new Error('No categories returned.');
-
-        categories.forEach(function(c){ CATEGORY_LABELS[c.key] = c.label; });
-        if (CATEGORY_LABELS.all) CATEGORY_LABELS.all = "your feed, structured";
-
-        renderSubnav(categories);
-        loadFeed(categories[0].key);
-      })
-      .catch(function(err){
-        subnav.innerHTML = '';
-        grid.innerHTML = '<div class="feed-error">Could not load categories right now.</div>';
-        feedStatus.textContent = 'Failed to load';
-        window.toast(err && err.message ? err.message : 'Could not load categories.', 'Feed error');
-      });
-  }
-
-  loadCategories();
 </script>
 
 <script>
@@ -935,6 +860,7 @@
     mediaApi({ action:'yc' }).then(function(d){
       if (activeView !== 'yc') return;
       var vids = d.videos || [];
+      ALL_VIDEOS = vids; // lets the search bar find YC videos
       grid.innerHTML = vids.length
         ? vids.map(function(v){ return mediaCard(v, false, 'Y Combinator'); }).join('')
         : '<div class="feed-empty">YC videos are still loading -- try again in a minute.</div>';
@@ -1005,7 +931,6 @@
 
   function setView(v){
     activeView = v;
-    requestToken++; // cancel any category load still in flight
     grid.classList.toggle('shorts', v === 'shorts');
     tools.hidden = v !== 'shorts';
     if (v === 'yc') loadYc();
@@ -1020,12 +945,20 @@
       subnav.querySelectorAll('a').forEach(function(a){ a.classList.remove('active'); });
       tab.classList.add('active');
       setView(tab.getAttribute('data-view'));
-    } else if (activeView && e.target.closest('a[data-category]')) {
-      activeView = null;
-      grid.classList.remove('shorts');
-      tools.hidden = true;
     }
   });
+
+  searchResults.addEventListener('click', function(e){
+    var a = e.target.closest('a[data-play]');
+    if (!a) return;
+    e.preventDefault();
+    searchResults.classList.remove('show');
+    player.className = 'player show';
+    player.innerHTML = '<iframe src="https://www.youtube-nocookie.com/embed/' + encodeURIComponent(a.getAttribute('data-play')) +
+      '?autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>';
+  });
+
+  setView('yc');
 </script>
 
 <script>
